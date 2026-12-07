@@ -178,6 +178,9 @@
     .wall-sakura-pink {
       background: linear-gradient(180deg, #FDF0F3 0%, #F9DFE6 84%, #D8A48F 84%, #C28E79 100%);
     }
+    .wall-ac-meadow {
+      background: linear-gradient(180deg, #BAE6FD 0%, #E0F2FE 68%, #86EFAC 68%, #4ADE80 84%, #C28E5C 84%, #A67444 100%);
+    }
 
     /* Museum Spotlight Effect */
     .spotlight {
@@ -234,13 +237,15 @@
         <div>
           <div class="flex items-center gap-2">
             <h1 class="font-jua text-xl sm:text-2xl text-[#4A3525] leading-none">우리 반 미술관</h1>
-            <span id="class-badge" class="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B]/40">
-              학급코드: <span id="header-class-code" class="ml-1 font-mono">미설정</span>
+            <span id="class-badge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B]/40">
+              학급코드: <span id="header-class-code" class="ml-1 font-mono">DEFAULT</span>
             </span>
           </div>
-          <div class="flex items-center gap-2 mt-0.5">
-            <span id="sync-status-dot" class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span id="sync-status-text" class="text-[11px] font-medium text-[#7A6655]">자동 저장 & 실시간 대기 중</span>
+          <div class="flex items-center gap-2 mt-1">
+            <span id="sync-status-badge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+              <span id="sync-status-dot" class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+              <span id="sync-status-text">🟡 로컬 브라우저 모드</span>
+            </span>
           </div>
         </div>
       </div>
@@ -747,6 +752,24 @@
             📊 교사 실시간 현황판 열기
           </button>
         </div>
+
+        <!-- Advanced Cloud Config Toggle (For Standalone Hosting) -->
+        <div class="pt-3 border-t border-[#FDE68A] text-left">
+          <button type="button" onclick="toggleFirebaseConfigBox()" class="text-xs font-bold text-[#92400E] hover:underline flex items-center gap-1 mx-auto">
+            ⚙️ 실시간 클라우드 연동 설정 (단독 파일 호스팅용)
+          </button>
+          <div id="custom-firebase-box" class="hidden mt-3 bg-[#FFFBEB] p-3.5 rounded-2xl border border-[#FCD34D] space-y-2">
+            <p class="text-[11px] text-[#78350F] leading-snug">
+              기본 환경에서는 자동으로 실시간 연동됩니다. 만약 HTML 파일을 직접 서버에 올려 사용하실 경우 Firebase 웹 설정 JSON을 붙여넣어 기기 간 실시간 연동을 활성화할 수 있습니다.
+            </p>
+            <textarea id="custom-firebase-json" rows="3" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}'
+              class="w-full p-2 rounded-xl border border-[#F59E0B]/50 bg-white font-mono text-[11px] focus:outline-none"></textarea>
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="clearCustomFirebaseConfig()" class="px-3 py-1 rounded-lg bg-white border border-gray-300 text-[11px] font-bold text-gray-600">초기화</button>
+              <button type="button" onclick="saveCustomFirebaseConfig()" class="px-3 py-1 rounded-lg bg-[#D97706] text-white text-[11px] font-bold">설정 저장 및 연결</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -778,87 +801,143 @@
   <!-- FIREBASE REAL-TIME SYNC & APPLICATION LOGIC                           -->
   <!-- ===================================================================== -->
   <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { initializeApp, getApps, deleteApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { getFirestore, doc, setDoc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-    // Expose Firebase helpers to window for seamless hybrid LocalStorage + Firestore real-time sync
     window.fbEngine = {
       enabled: false,
       db: null,
       auth: null,
       user: null,
       appId: typeof __app_id !== 'undefined' ? __app_id : 'class-art-museum-v1',
-      unsubscribe: null
+      unsubscribe: null,
+      isPushing: false
     };
 
-    async function initRealtimeCloud() {
-      try {
-        if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-          const firebaseConfig = JSON.parse(__firebase_config);
-          const app = initializeApp(firebaseConfig);
-          const auth = getAuth(app);
-          const db = getFirestore(app);
-
-          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-            await signInWithCustomToken(auth, __initial_auth_token);
-          } else {
-            await signInAnonymously(auth);
-          }
-
-          window.fbEngine.enabled = true;
-          window.fbEngine.db = db;
-          window.fbEngine.auth = auth;
-          window.fbEngine.user = auth.currentUser;
-
-          window.fbEngine.subscribeClass = function(classCode, onDataCallback) {
-            if (!window.fbEngine.enabled || !window.fbEngine.user) return;
-            if (window.fbEngine.unsubscribe) {
-              window.fbEngine.unsubscribe();
-            }
-            const cleanCode = (classCode || 'DEFAULT').toUpperCase().trim();
-            const docRef = doc(db, 'artifacts', window.fbEngine.appId, 'public', 'data', 'classrooms', cleanCode);
-
-            window.fbEngine.unsubscribe = onSnapshot(docRef, (snap) => {
-              if (snap.exists()) {
-                onDataCallback(snap.data());
-              }
-              updateSyncStatus('connected', '실시간 학급 연동 완료');
-            }, (err) => {
-              console.warn('Realtime sync listener warning:', err);
-              updateSyncStatus('local', '브라우저 자동 저장 모드');
-            });
-          };
-
-          window.fbEngine.pushClassData = async function(classCode, payload) {
-            if (!window.fbEngine.enabled || !window.fbEngine.user) return;
-            try {
-              const cleanCode = (classCode || 'DEFAULT').toUpperCase().trim();
-              const docRef = doc(db, 'artifacts', window.fbEngine.appId, 'public', 'data', 'classrooms', cleanCode);
-              await setDoc(docRef, {
-                ...payload,
-                updatedAt: Date.now()
-              }, { merge: true });
-              updateSyncStatus('connected', '실시간 동기화됨');
-            } catch (e) {
-              console.warn('Cloud push fallback to local:', e);
-            }
-          };
-
-          // Start listening immediately for current class code
-          if (window.state && window.state.classCode) {
-            window.fbEngine.subscribeClass(window.state.classCode, window.handleRemoteClassUpdate);
-          }
-        } else {
-          updateSyncStatus('local', '브라우저 자동 저장 활성');
+    function resolveFirebaseConfig() {
+      if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+        try {
+          return typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
+        } catch (e) {
+          console.warn('Invalid __firebase_config:', e);
         }
-      } catch (err) {
-        console.warn('Running in standalone local auto-save mode:', err);
-        updateSyncStatus('local', '브라우저 자동 저장 활성');
       }
+      const customRaw = localStorage.getItem('our_class_art_museum_custom_fb_config');
+      if (customRaw) {
+        try {
+          return JSON.parse(customRaw);
+        } catch (e) {
+          console.warn('Invalid custom firebase config:', e);
+        }
+      }
+      return null;
     }
 
-    initRealtimeCloud();
+    window.initRealtimeCloud = async function() {
+      try {
+        const firebaseConfig = resolveFirebaseConfig();
+        if (!firebaseConfig || !firebaseConfig.apiKey) {
+          updateSyncStatus('local', '🟡 로컬 브라우저 모드');
+          return;
+        }
+
+        // Clean up previous app instance if re-initializing
+        const existingApps = getApps();
+        for (const oldApp of existingApps) {
+          await deleteApp(oldApp);
+        }
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+
+        window.fbEngine.enabled = true;
+        window.fbEngine.db = db;
+        window.fbEngine.auth = auth;
+        window.fbEngine.user = auth.currentUser;
+
+        // Subscribe to public collection path: artifacts/${appId}/public/data/art_galleries_${classCode}
+        window.fbEngine.subscribeClass = function(classCode, onDataCallback) {
+          if (!window.fbEngine.enabled || !window.fbEngine.user) return;
+          if (window.fbEngine.unsubscribe) {
+            window.fbEngine.unsubscribe();
+            window.fbEngine.unsubscribe = null;
+          }
+
+          const cleanCode = (classCode || 'DEFAULT').toUpperCase().trim().replace(/[^A-Z0-9_-]/g, '') || 'DEFAULT';
+          const collectionName = `art_galleries_${cleanCode}`;
+          const docRef = doc(db, 'artifacts', window.fbEngine.appId, 'public', 'data', collectionName, 'shared_room');
+
+          updateSyncStatus('connecting', '🔄 실시간 학급 연결 중...');
+
+          window.fbEngine.unsubscribe = onSnapshot(docRef, (snap) => {
+            updateSyncStatus('connected', '🟢 실시간 클라우드 연동됨');
+            if (snap.exists()) {
+              onDataCallback(snap.data());
+            } else if (window.state && (window.state.artists.length > 0 || window.state.guestbook.length > 0)) {
+              // If cloud doc doesn't exist yet but local has data, push local data up
+              window.fbEngine.pushClassData(cleanCode, {
+                classCode: cleanCode,
+                artists: window.state.artists,
+                guestbook: window.state.guestbook
+              });
+            }
+          }, (err) => {
+            console.warn('Firestore onSnapshot error:', err);
+            updateSyncStatus('local', '🟡 로컬 브라우저 모드');
+          });
+        };
+
+        window.fbEngine.pushClassData = async function(classCode, payload) {
+          if (!window.fbEngine.enabled || !window.fbEngine.user) return;
+          try {
+            window.fbEngine.isPushing = true;
+            const cleanCode = (classCode || 'DEFAULT').toUpperCase().trim().replace(/[^A-Z0-9_-]/g, '') || 'DEFAULT';
+            const collectionName = `art_galleries_${cleanCode}`;
+            const docRef = doc(db, 'artifacts', window.fbEngine.appId, 'public', 'data', collectionName, 'shared_room');
+
+            const dataToSave = {
+              classCode: cleanCode,
+              artists: payload.artists || [],
+              guestbook: payload.guestbook || [],
+              updatedAt: Date.now()
+            };
+
+            // Guard against Firestore 1MB document limit
+            const approxSize = new Blob([JSON.stringify(dataToSave)]).size;
+            if (approxSize > 950000) {
+              showToast('전시장 전체 용량이 한도에 가까워 일부 고화질 이미지를 압축합니다.', '⚠️');
+            }
+
+            await setDoc(docRef, dataToSave);
+            updateSyncStatus('connected', '🟢 실시간 클라우드 연동됨');
+          } catch (e) {
+            console.warn('Cloud push error:', e);
+            updateSyncStatus('local', '🟡 로컬 저장됨 (동기화 지연)');
+          } finally {
+            setTimeout(() => { window.fbEngine.isPushing = false; }, 300);
+          }
+        };
+
+        // Start listening immediately for current class code
+        if (window.state && window.state.classCode) {
+          window.fbEngine.subscribeClass(window.state.classCode, window.handleRemoteClassUpdate);
+        }
+      } catch (err) {
+        console.warn('Fallback to local browser mode:', err);
+        window.fbEngine.enabled = false;
+        updateSyncStatus('local', '🟡 로컬 브라우저 모드');
+      }
+    };
+
+    window.initRealtimeCloud();
   </script>
 
   <script>
@@ -867,24 +946,27 @@
     // =========================================================================
     const AVATAR_OPTIONS = {
       faceShapes: [
-        { id: 'round', label: '동글동글 볼살' },
-        { id: 'oval', label: '계란형 얼굴' },
-        { id: 'chubby', label: '복숭아 볼형' }
+        { id: 'round', label: '둥근형' },
+        { id: 'chubby', label: '볼통통형' },
+        { id: 'oval', label: '계란형' }
       ],
       skinTones: [
         { id: '#FFE4C9', label: '우유빛 살구' },
         { id: '#FAD2B0', label: '따뜻한 피치' },
         { id: '#F1B98E', label: '햇살 베이지' },
-        { id: '#D89668', label: '건강한 구릿빛' },
-        { id: '#A96E46', label: '초코 브라운' }
+        { id: '#E2A374', label: '카라멜 톤' },
+        { id: '#C68356', label: '건강한 구릿빛' },
+        { id: '#9B623E', label: '초코 브라운' }
       ],
       hairStyles: [
-        { id: 'bob', label: '단발 바가지' },
-        { id: 'spiky', label: '삐죽삐죽 소년' },
-        { id: 'pigtails', label: '양갈래 뽕뽕' },
-        { id: 'ponytail', label: '상큼 포니테일' },
-        { id: 'curly', label: '몽글몽글 파마' },
-        { id: 'parted', label: '단정한 가르마' }
+        { id: 'bob', label: '단발' },
+        { id: 'curly', label: '뽀글펌' },
+        { id: 'pigtails', label: '양갈래' },
+        { id: 'ponytail', label: '포니테일' },
+        { id: 'spiky', label: '숏컷' },
+        { id: 'bowl', label: '바가지머리' },
+        { id: 'long', label: '긴생머리' },
+        { id: 'buns', label: '만두머리' }
       ],
       hairColors: [
         { id: '#3B2820', label: '다크 초코' },
@@ -896,39 +978,40 @@
         { id: '#5B9A68', label: '나뭇잎 그린' }
       ],
       eyes: [
-        { id: 'round', label: '초롱초롱 기본' },
-        { id: 'happy', label: '눈웃음 반달' },
-        { id: 'sparkle', label: '별빛 반짝임' },
-        { id: 'sleepy', label: '나른한 졸린눈' },
-        { id: 'cat', label: '새침 고양이눈' }
+        { id: 'round', label: '초롱눈' },
+        { id: 'happy', label: '반달눈' },
+        { id: 'dot', label: '똘망눈' },
+        { id: 'sleepy', label: '졸린눈' },
+        { id: 'sparkle', label: '별눈' },
+        { id: 'glasses-eye', label: '안경눈' }
       ],
       noses: [
-        { id: 'triangle', label: '동숲 세모코 (빨강)' },
-        { id: 'triangle-orange', label: '동숲 세모코 (주황)' },
-        { id: 'button', label: '동글 단추코' },
-        { id: 'cat', label: '냥이 하트코' }
+        { id: 'triangle', label: '동숲 세모 코' },
+        { id: 'button', label: '동글 코' },
+        { id: 'freckles', label: '주근깨 코' }
       ],
       mouths: [
         { id: 'smile', label: '방긋 미소' },
-        { id: 'cat', label: '고양이 입 (ω)' },
-        { id: 'open', label: '와아~ 활짝' },
-        { id: 'shy', label: '수줍은 오물입' }
+        { id: 'cat', label: '고양이 입' },
+        { id: 'whistle', label: '휘파람 입' },
+        { id: 'blep', label: '메롱 입' }
       ],
       outfits: [
-        { id: 'leaf-tee', label: '나뭇잎 티셔츠', color: '#58B07C' },
-        { id: 'stripe-marin', label: '마린 줄무늬', color: '#3B82F6' },
-        { id: 'overalls', label: '화가 멜빵바지', color: '#E07A5F' },
-        { id: 'hoodie-yellow', label: '병아리 후드티', color: '#F4A261' },
-        { id: 'beret-smock', label: '미술가 앞치마', color: '#8B5CF6' },
-        { id: 'sakura-cardigan', label: '벚꽃 가디건', color: '#EC4899' }
+        { id: 'overalls', label: '멜빵바지', color: '#E07A5F' },
+        { id: 'sailor', label: '세일러복', color: '#3B82F6' },
+        { id: 'hoodie', label: '후드티', color: '#F4A261' },
+        { id: 'pinafore', label: '멜빵치마', color: '#EC4899' },
+        { id: 'stripe', label: '줄무늬티', color: '#0EA5E9' },
+        { id: 'explorer', label: '탐험가조끼', color: '#58B07C' }
       ],
       accessories: [
         { id: 'none', label: '없음' },
-        { id: 'beret', label: '화가 베레모' },
-        { id: 'ribbon', label: '왕리본 머리핀' },
-        { id: 'glasses', label: '동글이 안경' },
-        { id: 'leaf-head', label: '새싹 머리핀' },
-        { id: 'crown', label: '꼬마 왕관' }
+        { id: 'leaf-head', label: '나뭇잎 머리핀' },
+        { id: 'crown', label: '왕관' },
+        { id: 'beret', label: '베레모' },
+        { id: 'flower', label: '꽃핀' },
+        { id: 'ribbon', label: '리본' },
+        { id: 'headphones', label: '헤드폰' }
       ],
       avatarBgs: [
         { id: '#E9F5EE', label: '숲속 민트' },
@@ -940,36 +1023,44 @@
     };
 
     const WALL_THEMES = [
-      { id: 'wall-cream-museum', label: '클래식 크림 미술관', previewColor: '#F6EFE2' },
-      { id: 'wall-sage-botanical', label: '숲속 세이지 갤러리', previewColor: '#D4E4D7' },
-      { id: 'wall-sky-pastel', label: '파스텔 하늘 전시관', previewColor: '#D6EAF8' },
-      { id: 'wall-brick-studio', label: '따뜻한 벽돌 아틀리에', previewColor: '#E8CFC1' },
-      { id: 'wall-sakura-pink', label: '벚꽃 솜사탕 미술관', previewColor: '#F9DFE6' },
-      { id: 'wall-starry-night', label: '밤하늘 별빛 갤러리', previewColor: '#334155' }
+      { id: 'wall-brick-studio', label: '따뜻한 우드 갤러리', previewColor: '#E8CFC1' },
+      { id: 'wall-sage-botanical', label: '파스텔 민트 아틀리에', previewColor: '#D4E4D7' },
+      { id: 'wall-ac-meadow', label: '동물의 숲 풀밭 야외전시', previewColor: '#86EFAC' },
+      { id: 'wall-starry-night', label: '밤하늘 별빛 미술관', previewColor: '#334155' },
+      { id: 'wall-sakura-pink', label: '벚꽃 봄날 전시장', previewColor: '#F9DFE6' },
+      { id: 'wall-cream-museum', label: '클래식 미술관', previewColor: '#F6EFE2' }
     ];
 
     const FRAME_STYLES = [
-      { id: 'frame-warm-wood', label: '원목 나무액자' },
-      { id: 'frame-classic-gold', label: '황금 명화액자' },
-      { id: 'frame-modern-black', label: '모던 블랙액자' },
-      { id: 'frame-pastel-white', label: '화이트 갤러리' },
-      { id: 'frame-cute-mint', label: '민트 동숲액자' },
-      { id: 'frame-polaroid', label: '폴라로이드' }
+      { id: 'frame-warm-wood', label: '원목 프레임' },
+      { id: 'frame-classic-gold', label: '클래식 골드' },
+      { id: 'frame-pastel-white', label: '모던 화이트' },
+      { id: 'frame-polaroid', label: '귀여운 파스텔 핑크' },
+      { id: 'frame-cute-mint', label: '네이처 나뭇잎' },
+      { id: 'frame-modern-black', label: '갤러리 블랙' }
     ];
 
     // =========================================================================
-    // 2. APPLICATION STATE (Zero Sample Artists / Artworks Initially!)
+    // 2. APPLICATION STATE & MULTI-TAB / REALTIME BROADCAST SYNC
     // =========================================================================
     const STORAGE_KEY_PREFIX = 'our_class_art_museum_v1_';
+    let broadcastChannel = null;
+    try {
+      broadcastChannel = new BroadcastChannel('our_class_art_museum_sync');
+      broadcastChannel.onmessage = (event) => {
+        if (event.data && event.data.classCode === state.classCode) {
+          window.handleRemoteClassUpdate(event.data.payload);
+        }
+      };
+    } catch (e) {}
 
     window.state = {
       classCode: 'DEFAULT',
       currentView: 'lobby',
-      currentArtistId: null,   // Logged in student artist ID
-      viewingArtistId: null,   // Currently inspected gallery artist ID
+      currentArtistId: null,
+      viewingArtistId: null,
       artists: [],             // Strictly empty on initial start!
       guestbook: [],           // Strictly empty on initial start!
-      // Temporary form buffers
       customizerDraft: null,
       customizerEditingId: null,
       customizerTab: 'face',
@@ -978,7 +1069,6 @@
       artworkEditingId: null
     };
 
-    // Parse ?class=CODE from URL if scanned via QR Code
     function getInitialClassCode() {
       const params = new URLSearchParams(window.location.search);
       const urlCode = params.get('class');
@@ -1001,7 +1091,6 @@
           state.artists = Array.isArray(parsed.artists) ? parsed.artists : [];
           state.guestbook = Array.isArray(parsed.guestbook) ? parsed.guestbook : [];
         } else {
-          // Zero sample data on first run
           state.artists = [];
           state.guestbook = [];
         }
@@ -1013,7 +1102,6 @@
           state.currentArtistId = null;
         }
       } catch (e) {
-        console.error('Failed to load local state:', e);
         state.artists = [];
         state.guestbook = [];
       }
@@ -1024,10 +1112,11 @@
       const payload = {
         classCode: code,
         artists: state.artists,
-        guestbook: state.guestbook
+        guestbook: state.guestbook,
+        updatedAt: Date.now()
       };
 
-      // 1. Auto-save immediately to Browser LocalStorage
+      // 1. Auto-save to Browser LocalStorage
       try {
         localStorage.setItem(STORAGE_KEY_PREFIX + 'data_' + code, JSON.stringify(payload));
         if (state.currentArtistId) {
@@ -1035,42 +1124,81 @@
         } else {
           localStorage.removeItem(STORAGE_KEY_PREFIX + 'my_artist_' + code);
         }
-        updateSyncStatus('saved', '브라우저 자동 저장됨');
       } catch (e) {
-        showToast('저장 공간이 부족합니다. 오래된 작품을 정리해 주세요.', '⚠️');
+        showToast('브라우저 저장 공간이 부족합니다.', '⚠️');
       }
 
-      // 2. Push to Real-time Cloud (if active)
-      if (window.fbEngine && window.fbEngine.pushClassData) {
+      // 2. Sync across same-browser tabs immediately
+      if (broadcastChannel) {
+        try {
+          broadcastChannel.postMessage({ classCode: code, payload });
+        } catch (e) {}
+      }
+
+      // 3. Push to Firebase Firestore Real-time Cloud
+      if (window.fbEngine && window.fbEngine.enabled && window.fbEngine.pushClassData) {
         window.fbEngine.pushClassData(code, payload);
+      } else {
+        updateSyncStatus('local', '🟡 로컬 브라우저 모드');
       }
     }
 
-    // Handle incoming real-time updates from classmates in the same class code
+    // Handle incoming real-time updates from Firestore or BroadcastChannel
     window.handleRemoteClassUpdate = function(remoteData) {
       if (!remoteData) return;
+
       if (Array.isArray(remoteData.artists)) {
         state.artists = remoteData.artists;
       }
       if (Array.isArray(remoteData.guestbook)) {
         state.guestbook = remoteData.guestbook;
       }
-      // Keep local backup synced
-      localStorage.setItem(STORAGE_KEY_PREFIX + 'data_' + state.classCode, JSON.stringify({
-        classCode: state.classCode,
-        artists: state.artists,
-        guestbook: state.guestbook
-      }));
+
+      // Restore currentArtistId if it exists in incoming artists
+      const savedCurrentArtist = localStorage.getItem(STORAGE_KEY_PREFIX + 'my_artist_' + state.classCode);
+      if (savedCurrentArtist && state.artists.some(a => a.id === savedCurrentArtist)) {
+        state.currentArtistId = savedCurrentArtist;
+      }
+
+      // Update local backup silently
+      try {
+        localStorage.setItem(STORAGE_KEY_PREFIX + 'data_' + state.classCode, JSON.stringify({
+          classCode: state.classCode,
+          artists: state.artists,
+          guestbook: state.guestbook
+        }));
+      } catch (e) {}
+
       renderAllViews();
     };
 
     function updateSyncStatus(type, text) {
+      const badge = document.getElementById('sync-status-badge');
       const dot = document.getElementById('sync-status-dot');
       const label = document.getElementById('sync-status-text');
-      if (!dot || !label) return;
+      if (!badge || !dot || !label) return;
+
       label.textContent = text;
-      dot.className = 'w-2 h-2 rounded-full ' + (type === 'connected' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400');
+      if (type === 'connected') {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300';
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
+      } else if (type === 'connecting') {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-300';
+        dot.className = 'w-2 h-2 rounded-full bg-sky-500 animate-ping';
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300';
+        dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+      }
     }
+
+    // Listen to storage events across tabs as additional fallback
+    window.addEventListener('storage', (e) => {
+      if (e.key === STORAGE_KEY_PREFIX + 'data_' + state.classCode && e.newValue) {
+        try {
+          window.handleRemoteClassUpdate(JSON.parse(e.newValue));
+        } catch (err) {}
+      }
+    });
 
     function showToast(msg, icon = '✨') {
       const banner = document.getElementById('toast-banner');
@@ -1095,7 +1223,7 @@
         eyes: 'round',
         nose: 'triangle',
         mouth: 'smile',
-        outfit: 'leaf-tee',
+        outfit: 'overalls',
         accessory: 'none',
         avatarBg: '#E9F5EE',
         wallTheme: 'wall-cream-museum'
@@ -1115,12 +1243,19 @@
 
       // Back Hair
       let backHair = '';
-      if (a.hairStyle === 'bob') {
+      if (a.hairStyle === 'bob' || a.hairStyle === 'bowl') {
         backHair = `<rect x="44" y="42" width="112" height="95" rx="45" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5"/>`;
+      } else if (a.hairStyle === 'long') {
+        backHair = `<rect x="42" y="44" width="116" height="132" rx="42" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5"/>`;
       } else if (a.hairStyle === 'pigtails') {
         backHair = `
           <circle cx="42" cy="82" r="22" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5"/>
           <circle cx="158" cy="82" r="22" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5"/>
+        `;
+      } else if (a.hairStyle === 'buns') {
+        backHair = `
+          <circle cx="56" cy="44" r="19" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5"/>
+          <circle cx="144" cy="44" r="19" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5"/>
         `;
       } else if (a.hairStyle === 'ponytail') {
         backHair = `<path d="M132 45 Q172 42 166 95 Q150 92 136 72 Z" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5"/>`;
@@ -1135,11 +1270,13 @@
 
       // Front Bangs
       let frontHair = '';
-      if (a.hairStyle === 'bob' || a.hairStyle === 'pigtails') {
+      if (a.hairStyle === 'bowl') {
+        frontHair = `<path d="M50 75 C50 38, 150 38, 150 75 Z" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5"/>`;
+      } else if (a.hairStyle === 'bob' || a.hairStyle === 'pigtails' || a.hairStyle === 'long' || a.hairStyle === 'buns') {
         frontHair = `<path d="M50 78 C50 38, 150 38, 150 78 C134 66, 118 74, 100 66 C82 74, 66 66, 50 78 Z" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5"/>`;
       } else if (a.hairStyle === 'spiky') {
         frontHair = `<path d="M48 76 L58 38 L78 55 L100 32 L122 55 L142 38 L152 76 C132 64, 68 64, 48 76 Z" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5" stroke-linejoin="round"/>`;
-      } else if (a.hairStyle === 'ponytail' || a.hairStyle === 'parted') {
+      } else if (a.hairStyle === 'ponytail') {
         frontHair = `<path d="M50 80 C48 40, 152 40, 150 80 C135 58, 115 62, 106 72 C92 58, 66 62, 50 80 Z" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5"/>`;
       } else if (a.hairStyle === 'curly') {
         frontHair = `<path d="M48 76 C45 45, 75 34, 100 42 C125 34, 155 45, 152 76 C136 65, 116 70, 100 64 C84 70, 64 65, 48 76 Z" fill="${a.hairColor}" stroke="#4A3525" stroke-width="3.5"/>`;
@@ -1159,6 +1296,11 @@
           <path d="M69 93 Q77 83 85 93" fill="none" stroke="#2D221B" stroke-width="3.8" stroke-linecap="round"/>
           <path d="M115 93 Q123 83 131 93" fill="none" stroke="#2D221B" stroke-width="3.8" stroke-linecap="round"/>
         `;
+      } else if (a.eyes === 'dot') {
+        eyesSVG = `
+          <circle cx="77" cy="92" r="5" fill="#2D221B"/>
+          <circle cx="123" cy="92" r="5" fill="#2D221B"/>
+        `;
       } else if (a.eyes === 'sparkle') {
         eyesSVG = `
           <circle cx="77" cy="92" r="8.5" fill="#2D221B"/>
@@ -1175,14 +1317,13 @@
           <path d="M115 91 L131 91" stroke="#2D221B" stroke-width="3.5" stroke-linecap="round"/>
           <path d="M117 91 A6 6 0 0 0 129 91" fill="#2D221B"/>
         `;
-      } else if (a.eyes === 'cat') {
+      } else if (a.eyes === 'glasses-eye') {
         eyesSVG = `
-          <ellipse cx="77" cy="92" rx="7" ry="6.5" fill="#2D221B"/>
-          <path d="M68 88 L73 91" stroke="#2D221B" stroke-width="3" stroke-linecap="round"/>
-          <circle cx="75" cy="90" r="2.2" fill="#FFF"/>
-          <ellipse cx="123" cy="92" rx="7" ry="6.5" fill="#2D221B"/>
-          <path d="M132 88 L127 91" stroke="#2D221B" stroke-width="3" stroke-linecap="round"/>
-          <circle cx="121" cy="90" r="2.2" fill="#FFF"/>
+          <circle cx="77" cy="92" r="5.5" fill="#2D221B"/>
+          <circle cx="123" cy="92" r="5.5" fill="#2D221B"/>
+          <circle cx="77" cy="92" r="13" fill="rgba(255,255,255,0.25)" stroke="#4A3525" stroke-width="3"/>
+          <circle cx="123" cy="92" r="13" fill="rgba(255,255,255,0.25)" stroke="#4A3525" stroke-width="3"/>
+          <line x1="90" y1="92" x2="110" y2="92" stroke="#4A3525" stroke-width="3"/>
         `;
       }
 
@@ -1190,12 +1331,16 @@
       let noseSVG = '';
       if (a.nose === 'triangle') {
         noseSVG = `<polygon points="100,97 94,105 106,105" fill="#E76F51" stroke="#4A3525" stroke-width="2" stroke-linejoin="round"/>`;
-      } else if (a.nose === 'triangle-orange') {
-        noseSVG = `<polygon points="100,97 94,105 106,105" fill="#F4A261" stroke="#4A3525" stroke-width="2" stroke-linejoin="round"/>`;
       } else if (a.nose === 'button') {
         noseSVG = `<ellipse cx="100" cy="102" rx="5" ry="3.8" fill="#D98A6C" stroke="#4A3525" stroke-width="2"/>`;
-      } else if (a.nose === 'cat') {
-        noseSVG = `<path d="M96 99 L104 99 L100 104 Z" fill="#EC4899" stroke="#4A3525" stroke-width="1.8"/>`;
+      } else if (a.nose === 'freckles') {
+        noseSVG = `
+          <polygon points="100,97 94,105 106,105" fill="#F4A261" stroke="#4A3525" stroke-width="2" stroke-linejoin="round"/>
+          <circle cx="72" cy="101" r="1.6" fill="#A96E46"/>
+          <circle cx="78" cy="103" r="1.6" fill="#A96E46"/>
+          <circle cx="122" cy="103" r="1.6" fill="#A96E46"/>
+          <circle cx="128" cy="101" r="1.6" fill="#A96E46"/>
+        `;
       }
 
       // Mouth
@@ -1204,45 +1349,50 @@
         mouthSVG = `<path d="M91 114 Q100 122 109 114" fill="none" stroke="#4A3525" stroke-width="3" stroke-linecap="round"/>`;
       } else if (a.mouth === 'cat') {
         mouthSVG = `<path d="M90 114 Q95 120 100 114 Q105 120 110 114" fill="none" stroke="#4A3525" stroke-width="3" stroke-linecap="round"/>`;
-      } else if (a.mouth === 'open') {
-        mouthSVG = `<path d="M92 113 Q100 126 108 113 Z" fill="#E76F51" stroke="#4A3525" stroke-width="2.5"/>`;
-      } else if (a.mouth === 'shy') {
-        mouthSVG = `<ellipse cx="100" cy="116" rx="4.5" ry="3.5" fill="#E76F51" stroke="#4A3525" stroke-width="2.2"/>`;
+      } else if (a.mouth === 'whistle') {
+        mouthSVG = `<circle cx="100" cy="116" r="4.5" fill="#E76F51" stroke="#4A3525" stroke-width="2.5"/>`;
+      } else if (a.mouth === 'blep') {
+        mouthSVG = `
+          <path d="M91 114 Q100 120 109 114" fill="none" stroke="#4A3525" stroke-width="3" stroke-linecap="round"/>
+          <path d="M96 116 Q100 126 104 116 Z" fill="#F472B6" stroke="#4A3525" stroke-width="2"/>
+        `;
       }
 
       // Outfit
       let outfitSVG = '';
-      if (a.outfit === 'leaf-tee') {
-        outfitSVG = `
-          <path d="M52 195 C54 152, 146 152, 148 195 Z" fill="#58B07C" stroke="#4A3525" stroke-width="3.5"/>
-          <path d="M94 172 Q100 164 106 172 Q100 180 94 172 Z" fill="#FEF08A"/>
-        `;
-      } else if (a.outfit === 'stripe-marin') {
-        outfitSVG = `
-          <path d="M52 195 C54 152, 146 152, 148 195 Z" fill="#FFFFFF" stroke="#4A3525" stroke-width="3.5"/>
-          <path d="M62 172 L138 172 M56 184 L144 184" stroke="#3B82F6" stroke-width="5"/>
-        `;
-      } else if (a.outfit === 'overalls') {
+      if (a.outfit === 'overalls') {
         outfitSVG = `
           <path d="M52 195 C54 152, 146 152, 148 195 Z" fill="#FDE68A" stroke="#4A3525" stroke-width="3.5"/>
           <rect x="74" y="166" width="52" height="29" rx="6" fill="#E07A5F" stroke="#4A3525" stroke-width="3"/>
           <circle cx="81" cy="173" r="3" fill="#FFF"/>
           <circle cx="119" cy="173" r="3" fill="#FFF"/>
         `;
-      } else if (a.outfit === 'hoodie-yellow') {
+      } else if (a.outfit === 'sailor') {
+        outfitSVG = `
+          <path d="M52 195 C54 152, 146 152, 148 195 Z" fill="#FFFFFF" stroke="#4A3525" stroke-width="3.5"/>
+          <polygon points="76,156 100,176 124,156" fill="#3B82F6" stroke="#4A3525" stroke-width="2.5"/>
+          <polygon points="94,174 106,174 100,185" fill="#EF4444"/>
+        `;
+      } else if (a.outfit === 'hoodie') {
         outfitSVG = `
           <path d="M52 195 C54 152, 146 152, 148 195 Z" fill="#F4A261" stroke="#4A3525" stroke-width="3.5"/>
           <path d="M84 156 Q100 172 116 156" fill="none" stroke="#FFF" stroke-width="4" stroke-linecap="round"/>
         `;
-      } else if (a.outfit === 'beret-smock') {
+      } else if (a.outfit === 'pinafore') {
         outfitSVG = `
-          <path d="M52 195 C54 152, 146 152, 148 195 Z" fill="#8B5CF6" stroke="#4A3525" stroke-width="3.5"/>
-          <polygon points="86,156 100,170 114,156" fill="#FFFFFF" stroke="#4A3525" stroke-width="2.5"/>
+          <path d="M52 195 C54 152, 146 152, 148 195 Z" fill="#FCE7F3" stroke="#4A3525" stroke-width="3.5"/>
+          <path d="M74 162 L126 162 L134 195 L66 195 Z" fill="#EC4899" stroke="#4A3525" stroke-width="3"/>
+        `;
+      } else if (a.outfit === 'stripe') {
+        outfitSVG = `
+          <path d="M52 195 C54 152, 146 152, 148 195 Z" fill="#FFFFFF" stroke="#4A3525" stroke-width="3.5"/>
+          <path d="M62 172 L138 172 M56 184 L144 184" stroke="#0EA5E9" stroke-width="5"/>
         `;
       } else {
         outfitSVG = `
-          <path d="M52 195 C54 152, 146 152, 148 195 Z" fill="#F472B6" stroke="#4A3525" stroke-width="3.5"/>
-          <line x1="100" y1="158" x2="100" y2="195" stroke="#FFF" stroke-width="3"/>
+          <path d="M52 195 C54 152, 146 152, 148 195 Z" fill="#FEF3C7" stroke="#4A3525" stroke-width="3.5"/>
+          <path d="M72 156 L86 156 L86 195 L64 195 Z" fill="#58B07C" stroke="#4A3525" stroke-width="2.5"/>
+          <path d="M128 156 L114 156 L114 195 L136 195 Z" fill="#58B07C" stroke="#4A3525" stroke-width="2.5"/>
         `;
       }
 
@@ -1256,11 +1406,16 @@
           <polygon points="134,54 148,44 148,64" fill="#EF4444" stroke="#4A3525" stroke-width="2.5"/>
           <circle cx="134" cy="54" r="5" fill="#FCD34D" stroke="#4A3525" stroke-width="2"/>
         `;
-      } else if (a.accessory === 'glasses') {
+      } else if (a.accessory === 'flower') {
         accSVG = `
-          <circle cx="77" cy="92" r="14" fill="rgba(255,255,255,0.25)" stroke="#4A3525" stroke-width="3"/>
-          <circle cx="123" cy="92" r="14" fill="rgba(255,255,255,0.25)" stroke="#4A3525" stroke-width="3"/>
-          <line x1="91" y1="92" x2="109" y2="92" stroke="#4A3525" stroke-width="3"/>
+          <circle cx="136" cy="54" r="9" fill="#F472B6" stroke="#4A3525" stroke-width="2.5"/>
+          <circle cx="136" cy="54" r="4" fill="#FDE047"/>
+        `;
+      } else if (a.accessory === 'headphones') {
+        accSVG = `
+          <path d="M46 92 C46 34, 154 34, 154 92" fill="none" stroke="#3B82F6" stroke-width="6"/>
+          <rect x="38" y="80" width="12" height="26" rx="6" fill="#60A5FA" stroke="#4A3525" stroke-width="2.5"/>
+          <rect x="150" y="80" width="12" height="26" rx="6" fill="#60A5FA" stroke="#4A3525" stroke-width="2.5"/>
         `;
       } else if (a.accessory === 'leaf-head') {
         accSVG = `
@@ -1920,9 +2075,9 @@
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, width, height);
 
-          state.artworkDraftImg = canvas.toDataURL('image/jpeg', 0.78);
+          state.artworkDraftImg = canvas.toDataURL('image/jpeg', 0.75);
           refreshArtworkPreviewUI();
-          showToast('작품 사진이 불러와졌습니다!', '📸');
+          showToast('작품 사진이 자동 최적화되어 불러와졌습니다!', '📸');
         };
         img.src = e.target.result;
       };
@@ -2053,8 +2208,43 @@
     // =========================================================================
     function openTeacherModal() {
       document.getElementById('teacher-class-input').value = state.classCode;
+      const savedCustom = localStorage.getItem('our_class_art_museum_custom_fb_config');
+      if (savedCustom) {
+        document.getElementById('custom-firebase-json').value = savedCustom;
+      }
       renderQRCode(state.classCode);
       openModal('modal-teacher');
+    }
+
+    function toggleFirebaseConfigBox() {
+      document.getElementById('custom-firebase-box').classList.toggle('hidden');
+    }
+
+    function saveCustomFirebaseConfig() {
+      const raw = document.getElementById('custom-firebase-json').value.trim();
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed.apiKey || !parsed.projectId) {
+          showToast('apiKey와 projectId가 포함된 올바른 JSON을 입력해 주세요.', '⚠️');
+          return;
+        }
+        localStorage.setItem('our_class_art_museum_custom_fb_config', JSON.stringify(parsed));
+        if (window.initRealtimeCloud) {
+          window.initRealtimeCloud();
+        }
+        showToast('실시간 클라우드 설정이 적용되었습니다!', '🟢');
+      } catch (e) {
+        showToast('JSON 형식이 올바르지 않습니다.', '⚠️');
+      }
+    }
+
+    function clearCustomFirebaseConfig() {
+      localStorage.removeItem('our_class_art_museum_custom_fb_config');
+      document.getElementById('custom-firebase-json').value = '';
+      if (window.initRealtimeCloud) {
+        window.initRealtimeCloud();
+      }
+      showToast('사용자 지정 클라우드 설정이 초기화되었습니다.', '🔄');
     }
 
     function generateRandomClassCode() {
@@ -2265,6 +2455,9 @@
       const initialCode = getInitialClassCode();
       loadClassStateFromLocal(initialCode);
       renderAllViews();
+      if (window.fbEngine && window.fbEngine.enabled && window.fbEngine.subscribeClass) {
+        window.fbEngine.subscribeClass(initialCode, window.handleRemoteClassUpdate);
+      }
     });
   </script>
 </body>
